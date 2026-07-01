@@ -1,0 +1,106 @@
+<% if (typeof currentUser !== 'undefined' && currentUser) { %>
+        </main>
+    </div>
+<% } %>
+<% if (typeof currentUser === 'undefined' || !currentUser) { %>
+    </main>
+<% } %>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+if (!window.labRunAutoRefresh) {
+  (() => {
+    let lastUserActivityAt = 0;
+    const markUserActivity = () => { lastUserActivityAt = Date.now(); };
+    ["scroll", "wheel", "touchmove", "keydown", "pointerdown"].forEach((eventName) => {
+      window.addEventListener(eventName, markUserActivity, { passive: true });
+    });
+    const isEditing = () => {
+      const element = document.activeElement;
+      if (!element || element === document.body) return false;
+      return element.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName);
+    };
+    window.labRunAutoRefresh = async (callback, options = {}) => {
+      if (typeof callback !== "function") return;
+      if (!options.force) {
+        if (document.hidden || isEditing() || Date.now() - lastUserActivityAt < 1800) return;
+      }
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
+      const activityBefore = lastUserActivityAt;
+      await callback();
+      window.requestAnimationFrame(() => {
+        if (lastUserActivityAt !== activityBefore || isEditing()) return;
+        if (Math.abs(window.scrollX - scrollX) > 2 || Math.abs(window.scrollY - scrollY) > 2) {
+          window.scrollTo(scrollX, scrollY);
+        }
+      });
+    };
+  })();
+}
+</script>
+<% if (typeof currentUser !== 'undefined' && currentUser) { %>
+<script src="/socket.io/socket.io.js"></script>
+<% } %>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script>
+window.confirmAction = function(event, message) {
+    try {
+        event.preventDefault();
+        const el = event.currentTarget || event.target || event.srcElement;
+        const form = el && el.tagName === 'FORM' ? el : (el && el.closest ? el.closest('form') : null);
+        const anchor = el && el.tagName === 'A' ? el : (el && el.closest ? el.closest('a') : null);
+        
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                title: 'Are you sure?',
+                text: message,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#1f4f8f',
+                cancelButtonColor: '#d33',
+                confirmButtonText: 'Yes, proceed!'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    if (form) {
+                        form.removeAttribute('onsubmit');
+                        const submitBtns = form.querySelectorAll('button[type="submit"]');
+                        submitBtns.forEach(btn => btn.removeAttribute('onclick'));
+                        HTMLFormElement.prototype.submit.call(form);
+                    } else if (anchor && anchor.href) {
+                        window.location.href = anchor.href;
+                    }
+                }
+            });
+        } else {
+            // Fallback if SweetAlert isn't loaded
+            if (confirm(message)) {
+                if (form) {
+                    form.removeAttribute('onsubmit');
+                    HTMLFormElement.prototype.submit.call(form);
+                } else if (anchor && anchor.href) {
+                    window.location.href = anchor.href;
+                }
+            }
+        }
+    } catch (err) {
+        console.error("ConfirmAction error:", err);
+        alert("An error occurred: " + err.message);
+    }
+    return false;
+};
+window.showAlert = function(message, icon = 'error') {
+    if (typeof Swal !== 'undefined') {
+        Swal.fire({
+            text: message,
+            icon: icon,
+            confirmButtonColor: '#1f4f8f'
+        });
+    } else {
+        alert(message);
+    }
+};
+</script>
+<script src="/js/main.js"></script>
+</body>
+</html>

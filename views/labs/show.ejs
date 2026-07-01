@@ -1,0 +1,627 @@
+<%- include('../partials/header') %>
+
+<section class="hero-panel mb-4">
+    <div class="d-flex flex-column flex-lg-row justify-content-between gap-3">
+        <div>
+            <p class="section-kicker mb-2">Lab Record</p>
+            <h2 class="mb-2"><%= lab.name %></h2>
+            <span id="lab-status-badge" class="soft-badge <%= lab.is_active ? 'teal' : 'ink' %>"><%= lab.is_active ? 'Active' : 'Inactive' %></span>
+        </div>
+        <div class="d-flex flex-column align-items-start align-items-lg-end gap-2">
+            <div class="info-strip">
+                <span class="info-chip">Occupancy <strong><span id="lab-occupancy-count" data-live-occupancy><%= occupancy %></span> / <%= lab.capacity %></strong></span>
+            </div>
+            <% if (currentUser && (currentUser.activeRole === 'assistant' || currentUser.activeRole === 'admin')) { %>
+                <form action="/labs/<%= lab.id %>/status" method="POST" id="lab-status-form" class="live-lab-status-form">
+                    <input type="hidden" name="is_active" value="<%= lab.is_active ? 'false' : 'true' %>">
+                    <button
+                        type="submit"
+                        id="lab-status-button"
+                        class="btn btn-<%= lab.is_active ? 'warning' : 'success' %>"
+                        onclick="return window.confirmAction(event, '<%= lab.is_active ? 'Mark this lab inactive? All currently checked-in students will be checked out without violations.' : 'Reactivate this lab?' %>')"
+                    >
+                        <%= lab.is_active ? 'Mark Lab Inactive' : 'Reactivate Lab' %>
+                    </button>
+                </form>
+            <% } %>
+        </div>
+    </div>
+</section>
+
+<section class="list-card p-4 mb-4 border border-warning border-opacity-25" id="lab-inactive-notice" style="<%= lab.is_active ? 'display:none;' : '' %>">
+    <p class="section-kicker mb-1">Lab Status</p>
+    <h3 class="mb-2">This lab is inactive</h3>
+    <p class="muted-copy mb-0">New check-ins are disabled until the lab is reactivated.</p>
+</section>
+
+<section class="mb-4">
+    <div>
+        <% if (currentUser && !activeSession && currentUser.activeRole === 'student' && lab.is_active) { %>
+            <div class="list-card p-4 mb-4">
+                <p class="section-kicker mb-1">Quick Check-In</p>
+                <h3 class="mb-3">Check in to <%= lab.name %></h3>
+                <form action="/sessions/checkin" method="POST">
+                    <input type="hidden" name="lab_id" value="<%= lab.id %>">
+                    <button type="submit" class="btn btn-success btn-lg">
+                        <i class="bi bi-box-arrow-in-right me-2"></i>Check In Now
+                    </button>
+                </form>
+            </div>
+        <% } else if (currentUser && activeSession && currentUser.activeRole === 'student') { %>
+            <div class="list-card p-4 mb-4">
+                <p class="section-kicker mb-1">Active Session</p>
+                <h3 class="mb-2"><%= activeSession.lab_name %></h3>
+                <% if (Number(activeSession.lab_id) === Number(lab.id)) { %>
+                    <p class="muted-copy mb-3">Checked in at <%= new Date(activeSession.check_in_time).toLocaleTimeString() %></p>
+                    <form action="/sessions/checkout/<%= activeSession.id %>" method="POST">
+                        <button type="submit" class="btn btn-danger btn-lg">
+                            <i class="bi bi-box-arrow-right me-2"></i>Check Out
+                        </button>
+                    </form>
+                <% } else { %>
+                    <p class="muted-copy mb-0">Check out from your current session before entering another lab.</p>
+                <% } %>
+            </div>
+        <% } %>
+        <% if (currentUser && currentUser.activeRole === 'assistant') { %>
+            <div class="list-card p-4 mb-4" id="mark-missing-entry-card" style="<%= lab.is_active ? '' : 'display:none;' %>">
+                <p class="section-kicker mb-1">Mark Missing Entry</p>
+                <h3 class="mb-3">Mark Missing Entry</h3>
+                <form action="/sessions/mark-violation" method="POST" class="row g-3" id="markMissingEntryForm">
+                    <input type="hidden" name="lab_id" value="<%= lab.id %>">
+                    <input type="hidden" name="case_type" value="missing_entry">
+                    <div class="col-12">
+                        <label class="form-label">Search Student</label>
+                        <input type="text" class="form-control missing-entry-search" id="missingEntrySearchInput" placeholder="Type to search students by name, email, enrollment, or department">
+                    </div>
+                    <div class="col-12">
+                        <div class="d-flex justify-content-between align-items-center gap-3 mb-2">
+                            <label class="form-label mb-0">Student</label>
+                            <small class="muted-copy" id="missingEntryStudentCount">
+                                Start typing to search
+                            </small>
+                        </div>
+                        <div class="table-responsive missing-entry-table-wrap">
+                            <table class="table app-table missing-entry-table mb-0" id="missingEntryStudentTable">
+                                <thead>
+                                    <tr>
+                                        <th>#</th>
+                                        <th>Student</th>
+                                        <th>Department</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr class="missing-entry-empty">
+                                        <td colspan="4">Start typing to search students</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <input type="hidden" name="user_id" id="missingEntryUserId" value="" required>
+                    </div>
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-primary">Check In Student</button>
+                    </div>
+                </form>
+
+            <% if (typeof students !== 'undefined') { %>
+            <script id="labStudentStatusData" type="application/json">
+                <%- JSON.stringify(students).replace(/</g, '\\u003c') %>
+            </script>
+            <% } %>
+            <script>
+            document.addEventListener('DOMContentLoaded', function() {
+                const students = (() => {
+                    const node = document.getElementById('labStudentStatusData');
+                    if (!node) return [];
+                    try { return JSON.parse(node.textContent || '[]'); } catch { return []; }
+                })();
+                const searchInput = document.getElementById('missingEntrySearchInput');
+                const tableBody = document.querySelector('#missingEntryStudentTable tbody');
+                const studentCount = document.getElementById('missingEntryStudentCount');
+                const userIdInput = document.getElementById('missingEntryUserId');
+                let selectedRow = null;
+                let selectedStudentId = '';
+
+                function getInitials(name) {
+                    return (name || 'U')
+                        .trim()
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map(part => part.charAt(0).toUpperCase())
+                        .join('') || 'U';
+                }
+
+                function rankStudents(items, term) {
+                    if (!term) {
+                        return [...items].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+                    }
+
+                    return items
+                        .map(student => {
+                            const fields = [
+                                student.name,
+                                student.email,
+                                student.enrollment_no,
+                                student.department
+                            ]
+                                .filter(Boolean)
+                                .map(value => value.toLowerCase());
+
+                            const indexes = fields
+                                .map(value => value.indexOf(term))
+                                .filter(index => index >= 0);
+
+                            const bestIndex = indexes.length ? Math.min(...indexes) : Number.MAX_SAFE_INTEGER;
+                            const startsWith = fields.some(value => value.startsWith(term));
+
+                            return { student, bestIndex, startsWith };
+                        })
+                        .sort((a, b) => {
+                            if (a.startsWith !== b.startsWith) return a.startsWith ? -1 : 1;
+                            if (a.bestIndex !== b.bestIndex) return a.bestIndex - b.bestIndex;
+                            return (a.student.name || '').localeCompare(b.student.name || '');
+                        })
+                        .map(item => item.student);
+                }
+
+                function selectRow(tr, studentId) {
+                    if (selectedRow && selectedRow === tr) {
+                        tr.classList.remove('table-primary');
+                        selectedRow = null;
+                        selectedStudentId = '';
+                        userIdInput.value = '';
+                        Array.from(tableBody.querySelectorAll('tr')).forEach(row => {
+                            row.style.display = '';
+                        });
+                        renderTable(searchInput.value);
+                        return;
+                    }
+                    if (selectedRow) selectedRow.classList.remove('table-primary');
+                    tr.classList.add('table-primary');
+                    selectedRow = tr;
+                    selectedStudentId = String(studentId);
+                    userIdInput.value = studentId;
+
+                    Array.from(tableBody.querySelectorAll('tr')).forEach(row => {
+                        if (row !== tr) {
+                            row.style.display = 'none';
+                        }
+                    });
+                    if (studentCount) {
+                        studentCount.textContent = 'Selected';
+                    }
+                }
+
+                function renderTable(filter = '') {
+                    const val = filter.trim().toLowerCase();
+                    tableBody.innerHTML = '';
+                    if (!val) {
+                        if (studentCount) {
+                            studentCount.textContent = 'Start typing to search';
+                        }
+                        const tr = document.createElement('tr');
+                        tr.className = 'missing-entry-empty';
+                        const td = document.createElement('td');
+                        td.colSpan = 4;
+                        td.textContent = 'Start typing to search students';
+                        tr.appendChild(td);
+                        tableBody.appendChild(tr);
+                        userIdInput.value = '';
+                        selectedStudentId = '';
+                        selectedRow = null;
+                        return;
+                    }
+                    let filtered = students.filter(s =>
+                        [s.name, s.email, s.enrollment_no, s.department]
+                            .filter(Boolean)
+                            .some(f => f.toLowerCase().includes(val))
+                    );
+                    filtered = rankStudents(filtered, val);
+                    if (studentCount) {
+                        studentCount.textContent = filtered.length === 0
+                            ? 'No students found'
+                            : `${filtered.length} match${filtered.length === 1 ? '' : 'es'}`;
+                    }
+                    if (filtered.length === 0) {
+                        const tr = document.createElement('tr');
+                        tr.className = 'missing-entry-empty';
+                        const td = document.createElement('td');
+                        td.colSpan = 4;
+                        td.textContent = 'No matching students';
+                        tr.appendChild(td);
+                        tableBody.appendChild(tr);
+                        userIdInput.value = '';
+                        selectedStudentId = '';
+                        selectedRow = null;
+                        return;
+                    }
+                    filtered.forEach((student, index) => {
+                        const tr = document.createElement('tr');
+                        tr.tabIndex = 0;
+                        tr.dataset.studentId = student.id;
+                        const indexCell = document.createElement('td');
+                        indexCell.textContent = index + 1;
+
+                        const studentCell = document.createElement('td');
+                        const studentWrap = document.createElement('div');
+                        studentWrap.className = 'user-inline';
+
+                        const avatar = document.createElement('div');
+                        avatar.className = 'user-avatar-preview user-avatar-preview-sm';
+                        if (student.profile_image) {
+                            const img = document.createElement('img');
+                            img.src = student.profile_image;
+                            img.alt = student.name;
+                            avatar.appendChild(img);
+                        } else {
+                            const span = document.createElement('span');
+                            span.textContent = getInitials(student.name);
+                            avatar.appendChild(span);
+                        }
+
+                        const meta = document.createElement('div');
+                        const name = document.createElement('strong');
+                        name.textContent = student.name;
+                        const enrollment = document.createElement('span');
+                        enrollment.className = 'muted-copy';
+                        enrollment.textContent = student.enrollment_no || '-';
+                        const email = document.createElement('span');
+                        email.className = 'muted-copy';
+                        email.textContent = student.email;
+
+                        meta.appendChild(name);
+                        meta.appendChild(document.createElement('br'));
+                        meta.appendChild(enrollment);
+                        meta.appendChild(document.createElement('br'));
+                        meta.appendChild(email);
+                        studentWrap.appendChild(avatar);
+                        studentWrap.appendChild(meta);
+                        studentCell.appendChild(studentWrap);
+
+                        const departmentCell = document.createElement('td');
+                        departmentCell.textContent = student.department || '-';
+
+                        const statusCell = document.createElement('td');
+                        const statusBadge = document.createElement('span');
+                        statusBadge.className = 'soft-badge teal';
+                        statusBadge.textContent = 'available';
+                        statusCell.appendChild(statusBadge);
+
+                        tr.appendChild(indexCell);
+                        tr.appendChild(studentCell);
+                        tr.appendChild(departmentCell);
+                        tr.appendChild(statusCell);
+                        tr.addEventListener('click', () => {
+                            selectRow(tr, student.id);
+                        });
+                        tr.addEventListener('keydown', (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                tr.click();
+                            }
+                        });
+                        tableBody.appendChild(tr);
+                    });
+                    const selectedStudentStillVisible = filtered.some(student => String(student.id) === selectedStudentId);
+                    if (!selectedStudentStillVisible) {
+                        userIdInput.value = '';
+                        selectedStudentId = '';
+                        selectedRow = null;
+                    }
+                }
+                searchInput.addEventListener('input', () => renderTable(searchInput.value));
+                renderTable();
+            });
+            </script>
+            </div>
+        <div class="list-card p-4" id="lab-active-sessions-card" data-lab-id="<%= lab.id %>" data-can-manage="<%= currentUser.activeRole === 'assistant' ? 'true' : 'false' %>">
+            <p class="section-kicker mb-1">Active Students</p>
+            <h3 class="mb-3">Current entries</h3>
+            <div id="lab-active-sessions-content">
+                <% if (activeSessions.length === 0) { %>
+                    <p class="muted-copy mb-0">No active sessions in this lab.</p>
+                <% } else { %>
+                    <div class="table-responsive">
+                        <table class="table app-table">
+                            <thead>
+                                <tr>
+                                    <th>Student</th>
+                                    <th>Check In</th>
+                                    <th>Duration</th>
+                                    <% if (currentUser.activeRole === 'assistant') { %>
+                                        <th></th>
+                                    <% } %>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <% activeSessions.forEach(session => { %>
+                                    <% const minutes = Math.max(1, Math.round((Date.now() - new Date(session.check_in_time).getTime()) / 60000)); %>
+                                    <tr>
+                                        <td>
+                                            <div class="user-inline">
+                                                <div class="user-avatar-preview user-avatar-preview-sm">
+                                                    <% if (session.profile_image) { %>
+                                                        <img src="<%= session.profile_image %>" alt="<%= session.user_name %>">
+                                                    <% } else { %>
+                                                        <span><%= (session.user_name || 'U').trim().charAt(0).toUpperCase() %></span>
+                                                    <% } %>
+                                                </div>
+                                                <div>
+                                                    <strong><%= session.user_name %></strong><br>
+                                                    <span class="muted-copy"><%= session.enrollment_no %></span>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td><%= new Date(session.check_in_time).toLocaleTimeString() %></td>
+                                        <td><span class="soft-badge ink duration-pill"><%= minutes %> min</span></td>
+                                        <% if (currentUser.activeRole === 'assistant') { %>
+                                            <td>
+                                                <form action="/sessions/mark-violation" method="POST">
+                                                    <input type="hidden" name="case_type" value="false_entry">
+                                                    <input type="hidden" name="lab_id" value="<%= lab.id %>">
+                                                    <input type="hidden" name="user_id" value="<%= session.user_id %>">
+                                                    <button type="submit" class="btn btn-danger btn-sm">Check Out</button>
+                                                </form>
+                                            </td>
+                                        <% } %>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+        <% } %>
+    </div>
+</section>
+
+<% if (currentUser && (currentUser.activeRole === 'assistant' || currentUser.activeRole === 'admin')) { %>
+<section class="list-card p-4">
+    <div class="d-flex justify-content-between align-items-center gap-3 mb-3">
+        <div>
+            <p class="section-kicker mb-1">Recent History</p>
+            <h3 class="mb-0">Latest sessions in <%= lab.name %></h3>
+        </div>
+        <% if (currentUser && (currentUser.activeRole === 'assistant' || currentUser.activeRole === 'admin')) { %>
+            <% if (currentUser.activeRole === 'admin' || currentUser.can_view_statistics) { %>
+                <a href="/sessions/lab/<%= lab.id %>" class="btn btn-outline-dark btn-sm">View Full History</a>
+            <% } else { %>
+                <button type="button" onclick="window.showAlert('You are not authorized to view this lab\'s full history.');" class="btn btn-outline-dark btn-sm">View Full History</button>
+            <% } %>
+        <% } %>
+    </div>
+    <div id="lab-recent-history-content">
+    <% if (recentHistory.length === 0) { %>
+        <p class="muted-copy mb-0">No sessions recorded for this lab.</p>
+    <% } else { %>
+        <div class="table-responsive">
+            <table class="table app-table">
+                <thead>
+                    <tr>
+                        <th>Student</th>
+                        <th>Check In</th>
+                        <th>Check Out</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <% recentHistory.forEach(session => { %>
+                        <tr>
+                            <td>
+                                <div class="user-inline">
+                                    <div class="user-avatar-preview user-avatar-preview-sm">
+                                        <% if (session.profile_image) { %>
+                                            <img src="<%= session.profile_image %>" alt="<%= session.user_name %>">
+                                        <% } else { %>
+                                            <span><%= (session.user_name || 'U').trim().charAt(0).toUpperCase() %></span>
+                                        <% } %>
+                                    </div>
+                                    <div>
+                                        <strong><%= session.user_name %></strong><br>
+                                        <span class="muted-copy"><%= session.enrollment_no || '-' %></span>
+                                    </div>
+                                </div>
+                            </td>
+                            <td><%= new Date(session.check_in_time).toLocaleString() %></td>
+                            <td><%= session.check_out_time ? new Date(session.check_out_time).toLocaleString() : '-' %></td>
+                            <td><span class="soft-badge <%= session.status === 'active' ? 'teal' : 'ink' %>"><%= session.status %></span></td>
+                        </tr>
+                    <% }) %>
+                </tbody>
+            </table>
+        </div>
+    <% } %>
+    </div>
+</section>
+<% } %>
+
+<% if (currentUser && (currentUser.activeRole === 'assistant' || currentUser.activeRole === 'admin')) { %>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const activeCard = document.getElementById('lab-active-sessions-card');
+    const activeContent = document.getElementById('lab-active-sessions-content');
+    const historyContent = document.getElementById('lab-recent-history-content');
+    const occupancyCount = document.getElementById('lab-occupancy-count');
+    if (!activeCard && !historyContent && !occupancyCount) return;
+
+    const labId = activeCard?.dataset.labId || '<%= lab.id %>';
+    const canManage = activeCard?.dataset.canManage === 'true';
+    const escapeHtml = (value) => String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    const initials = (name) => (name || 'U').trim().charAt(0).toUpperCase() || 'U';
+    const avatar = (item) => item.profile_image
+        ? `<img src="${escapeHtml(item.profile_image)}" alt="${escapeHtml(item.user_name)}">`
+        : `<span>${escapeHtml(initials(item.user_name))}</span>`;
+
+    function renderActiveSessions(sessions) {
+        if (!activeContent) return;
+        if (!sessions || sessions.length === 0) {
+            activeContent.innerHTML = '<p class="muted-copy mb-0">No active sessions in this lab.</p>';
+            return;
+        }
+        const actionHeader = canManage ? '<th></th>' : '';
+        const rows = sessions.map((session) => {
+            const checkInTime = new Date(session.check_in_time);
+            const minutes = Math.max(1, Math.round((Date.now() - checkInTime.getTime()) / 60000));
+            const actionCell = canManage ? `
+                <td>
+                    <form action="/sessions/mark-violation" method="POST">
+                        <input type="hidden" name="case_type" value="false_entry">
+                        <input type="hidden" name="lab_id" value="${escapeHtml(labId)}">
+                        <input type="hidden" name="user_id" value="${escapeHtml(session.user_id)}">
+                        <button type="submit" class="btn btn-danger btn-sm">Check Out</button>
+                    </form>
+                </td>` : '';
+            return `
+                <tr>
+                    <td>
+                        <div class="user-inline">
+                            <div class="user-avatar-preview user-avatar-preview-sm">${avatar(session)}</div>
+                            <div>
+                                <strong>${escapeHtml(session.user_name)}</strong><br>
+                                <span class="muted-copy">${escapeHtml(session.enrollment_no || '-')}</span>
+                            </div>
+                        </div>
+                    </td>
+                    <td>${checkInTime.toLocaleTimeString()}</td>
+                    <td><span class="soft-badge ink duration-pill">${minutes} min</span></td>
+                    ${actionCell}
+                </tr>`;
+        }).join('');
+        activeContent.innerHTML = `
+            <div class="table-responsive">
+                <table class="table app-table">
+                    <thead><tr><th>Student</th><th>Check In</th><th>Duration</th>${actionHeader}</tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>`;
+    }
+
+    function renderRecentHistory(sessions) {
+        if (!historyContent) return;
+        if (!sessions || sessions.length === 0) {
+            historyContent.innerHTML = '<p class="muted-copy mb-0">No sessions recorded for this lab.</p>';
+            return;
+        }
+        const rows = sessions.map((session) => `
+            <tr>
+                <td>
+                    <div class="user-inline">
+                        <div class="user-avatar-preview user-avatar-preview-sm">${avatar(session)}</div>
+                        <div>
+                            <strong>${escapeHtml(session.user_name)}</strong><br>
+                            <span class="muted-copy">${escapeHtml(session.enrollment_no || '-')}</span>
+                        </div>
+                    </div>
+                </td>
+                <td>${new Date(session.check_in_time).toLocaleString()}</td>
+                <td>${session.check_out_time ? new Date(session.check_out_time).toLocaleString() : '-'}</td>
+                <td><span class="soft-badge ${session.status === 'active' ? 'teal' : 'ink'}">${escapeHtml(session.status)}</span></td>
+            </tr>`).join('');
+        historyContent.innerHTML = `
+            <div class="table-responsive">
+                <table class="table app-table">
+                    <thead><tr><th>Student</th><th>Check In</th><th>Check Out</th><th>Status</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>`;
+    }
+
+    async function refreshLabLiveData() {
+        try {
+            const response = await fetch(`/api/labs/${labId}/live`, {
+                headers: { Accept: 'application/json' },
+                cache: 'no-store',
+            });
+            if (!response.ok) return;
+            const data = await response.json();
+            renderLabStatus(data.lab);
+            renderActiveSessions(data.activeSessions);
+            const liveOccupancy = Array.isArray(data.activeSessions)
+                ? data.activeSessions.length
+                : Number(data.occupancy || 0);
+            document.querySelectorAll('[data-live-occupancy]').forEach((node) => {
+                node.textContent = liveOccupancy;
+            });
+            renderRecentHistory(data.recentHistory);
+        } catch (error) {
+            console.warn('Lab live refresh failed:', error);
+        }
+    }
+
+    refreshLabLiveData();
+    setInterval(() => window.labRunAutoRefresh(refreshLabLiveData), 3000);
+
+    function isActive(value) {
+        return value === true || value === 'true' || value === 't' || value === 1 || value === '1';
+    }
+
+    function renderLabStatus(lab) {
+        if (!lab) return;
+        const active = isActive(lab.is_active);
+        const badge = document.getElementById('lab-status-badge');
+        const form = document.getElementById('lab-status-form');
+        const button = document.getElementById('lab-status-button');
+        const notice = document.getElementById('lab-inactive-notice');
+        const missingEntryCard = document.getElementById('mark-missing-entry-card');
+        if (badge) {
+            badge.className = `soft-badge ${active ? 'teal' : 'ink'}`;
+            badge.textContent = active ? 'Active' : 'Inactive';
+        }
+        if (form) {
+            const input = form.querySelector('input[name="is_active"]');
+            if (input) input.value = active ? 'false' : 'true';
+        }
+        if (button) {
+            button.className = `btn btn-${active ? 'warning' : 'success'}`;
+            button.textContent = active ? 'Mark Lab Inactive' : 'Reactivate Lab';
+            button.setAttribute(
+                'onclick',
+                `return window.confirmAction(event, '${active ? 'Mark this lab inactive? All currently checked-in students will be checked out without violations.' : 'Reactivate this lab?'}')`
+            );
+        }
+        if (notice) {
+            notice.style.display = active ? 'none' : '';
+        }
+        if (missingEntryCard) {
+            missingEntryCard.style.display = active ? '' : 'none';
+        }
+    }
+
+    document.addEventListener('submit', async function(event) {
+        const form = event.target.closest('.live-lab-status-form');
+        if (!form) return;
+        event.preventDefault();
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST',
+                body: new URLSearchParams(new FormData(form)),
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+            });
+            const contentType = response.headers.get('content-type') || '';
+            if (!response.ok || !contentType.includes('application/json')) {
+                throw new Error('Lab status update did not return JSON');
+            }
+            const data = await response.json();
+            renderLabStatus(data.lab);
+            refreshLabLiveData();
+        } catch (error) {
+            form.submit();
+        }
+    });
+});
+</script>
+<% } %>
+
+<%- include('../partials/footer') %>
